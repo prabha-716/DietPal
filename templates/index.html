@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DietPal</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<header>
+  <div class="logo">🥗 DietPal</div>
+  <div class="diet-filter" id="diet-filter">
+    <button class="chip active" data-diet="diabetic">Diabetic</button>
+    <button class="chip" data-diet="vegan">Vegan</button>
+    <button class="chip" data-diet="gluten-free">Gluten-Free</button>
+    <button class="chip" data-diet="keto">Keto</button>
+  </div>
+</header>
+
+<main>
+  <div id="chat" class="chat">
+    <div class="welcome" id="welcome">
+      <p class="welcome-icon">🥗</p>
+      <h2>Ask me about any food</h2>
+      <p>I'll check if it's safe for your diet — just type a product name or ingredient.</p>
+      <div class="suggestions">
+        <button class="sug" onclick="fill('Is Oreo safe for diabetics?')">Is Oreo safe for diabetics?</button>
+        <button class="sug" onclick="fill('Is KitKat vegan?')">Is KitKat vegan?</button>
+        <button class="sug" onclick="fill('Are Lays keto-friendly?')">Are Lay's keto-friendly?</button>
+        <button class="sug" onclick="fill('Is Maggi gluten-free?')">Is Maggi gluten-free?</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="input-area">
+    <textarea id="input" rows="1" placeholder="Ask about any food product…"></textarea>
+    <button id="send">Send</button>
+  </div>
+</main>
+
+<script>
+const chat = document.getElementById('chat');
+const input = document.getElementById('input');
+const sendBtn = document.getElementById('send');
+const welcome = document.getElementById('welcome');
+let activeDiet = 'diabetic';
+
+// Diet chip toggle
+document.querySelectorAll('.chip').forEach(c => {
+  c.addEventListener('click', () => {
+    document.querySelectorAll('.chip').forEach(x => x.classList.remove('active'));
+    c.classList.add('active');
+    activeDiet = c.dataset.diet;
+  });
+});
+
+// Auto-resize textarea
+input.addEventListener('input', () => {
+  input.style.height = 'auto';
+  input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+});
+
+input.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+});
+sendBtn.addEventListener('click', send);
+
+function fill(text) { input.value = text; input.focus(); }
+
+function addMsg(role, html) {
+  const div = document.createElement('div');
+  div.className = 'msg ' + role;
+  div.innerHTML = html;
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+  return div;
+}
+
+function showThinking() {
+  return addMsg('bot', `<div class="bubble thinking"><span></span><span></span><span></span></div>`);
+}
+
+async function send() {
+  const q = input.value.trim();
+  if (!q) return;
+  if (welcome) welcome.remove();
+
+  addMsg('user', `<div class="bubble">${q}</div>`);
+  input.value = '';
+  input.style.height = 'auto';
+
+  const thinking = showThinking();
+  chat.scrollTop = chat.scrollHeight;
+
+  try {
+    const res = await fetch('/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: q, diet: activeDiet })
+    });
+    const data = await res.json();
+    thinking.remove();
+    renderAnswer(data);
+  } catch {
+    thinking.remove();
+    addMsg('bot', `<div class="bubble error">Something went wrong. Please try again.</div>`);
+  }
+}
+
+function verdictColor(safe) { return safe ? '#16a34a' : '#dc2626'; }
+
+function renderAnswer(data) {
+  if (!data.found) {
+    addMsg('bot', `<div class="bubble">${data.message}</div>`);
+    return;
+  }
+
+  const safe = data.is_safe;
+  const score = data.health_score ?? 50;
+  const barColor = score >= 70 ? '#16a34a' : score >= 40 ? '#d97706' : '#dc2626';
+
+  const harmful = (data.harmful_ingredients || []).map(h =>
+    `<span class="tag bad">⚠ ${h}</span>`).join('');
+  const allergens = (data.allergens || []).map(a =>
+    `<span class="tag warn">🔔 ${a}</span>`).join('');
+  const mlFlags = (data.ml_flags || []).map(m =>
+    `<span class="tag note">🤖 ${m.ingredient} (${m.confidence}%)</span>`).join('');
+
+  const noIssues = !harmful && !allergens ?
+    `<span class="tag ok">✅ No issues found</span>` : '';
+
+  addMsg('bot', `
+    <div class="card">
+      <div class="card-top">
+        <div>
+          <div class="product-name">${data.product}</div>
+          <div class="brand-name">${data.brand}</div>
+        </div>
+        <div class="verdict" style="color:${verdictColor(safe)};border-color:${verdictColor(safe)}">
+          ${safe ? '✅ Safe' : '❌ Not Safe'}
+        </div>
+      </div>
+
+      <div class="diet-line">Checked for: <strong>${data.diet || activeDiet}</strong></div>
+
+      <div class="score-wrap">
+        <div class="score-label">Health Score</div>
+        <div class="score-bar-bg">
+          <div class="score-bar-fill" style="width:${score}%;background:${barColor}"></div>
+        </div>
+        <div class="score-num" style="color:${barColor}">${score}/100</div>
+      </div>
+
+      <div class="tag-list">
+        ${harmful}${allergens}${mlFlags}${noIssues}
+      </div>
+
+      ${data.rag_summary ? `<div class="rag-box">💡 ${data.rag_summary}</div>` : ''}
+    </div>
+  `);
+}
+</script>
+</body>
+</html>
